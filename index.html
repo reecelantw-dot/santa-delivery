@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>聖誕老人送禮物</title>
+<meta name="claude:search" content="聖誕老人送禮物是一款闖關網頁小遊戲：駕駛馴鹿雪橇飛過雪夜小鎮，把禮物投進煙囪，並閃避飛鳥與暴風雪雲。共五關，支援鍵盤與觸控。">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0d1b3e;font-family:system-ui,"Noto Sans TC",sans-serif;color:#fff;user-select:none;-webkit-user-select:none}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  #hud{position:fixed;top:10px;left:12px;right:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;font-size:16px;text-shadow:0 1px 3px #000;pointer-events:none}
+  #pause,#drop{position:fixed;border:0;cursor:pointer;touch-action:none}
+  #pause{top:42px;right:12px;width:40px;height:40px;border-radius:50%;background:#ffffff33;color:#fff;font-size:16px}
+  #drop{right:18px;bottom:22px;width:92px;height:92px;border-radius:50%;background:#d9363e;border:4px solid #fff;color:#fff;font-size:20px;font-weight:700}
+  #panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:#0d1b3ecc}
+  #panel[hidden]{display:none}
+  h1{margin:0 0 8px;font-size:32px;color:#ffe08a}
+  p{margin:6px;line-height:1.7;max-width:420px}
+  .btn{margin-top:14px;padding:12px 34px;font-size:19px;border:0;border-radius:999px;background:#ffe08a;color:#222;cursor:pointer}
+  #alt{background:#ffffff33;color:#fff;font-size:15px;padding:8px 22px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><span id="left"></span><span id="right"></span></div>
+<button id="pause" aria-label="暫停">❚❚</button>
+<button id="drop">投！</button>
+<div id="panel">
+  <h1 id="title"></h1>
+  <p id="msg"></p>
+  <button class="btn" id="main"></button>
+  <button class="btn" id="alt" hidden>從第 1 關開始</button>
+</div>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d'),$=id=>document.getElementById(id);
+const LEVELS=[
+  {name:'寧靜小鎮',goal:5,gifts:12,speed:120,bird:0,cloud:0,wind:0,chim:46,tip:'看準時機，把禮物投進煙囪！虛線會顯示落點。'},
+  {name:'飛鳥森林',goal:7,gifts:14,speed:145,bird:3.2,cloud:0,wind:0,chim:42,tip:'小心飛鳥，撞到會扣一條命。'},
+  {name:'暴風雪山',goal:8,gifts:15,speed:165,bird:3.5,cloud:4,wind:0,chim:40,tip:'暴風雪雲出現了，上下閃開！'},
+  {name:'強風海港',goal:9,gifts:16,speed:180,bird:3,cloud:4.5,wind:70,chim:40,tip:'海風會吹偏禮物，看虛線調整時機。'},
+  {name:'平安夜大都會',goal:12,gifts:20,speed:205,bird:2.4,cloud:3.6,wind:90,chim:36,tip:'最後一關！天亮前送完所有禮物。'}
+];
+const H=600,GRAV=600,GROUND=570;
+let W=400,scale=1,S,mode='menu',keys={},dragY=null,unlocked=0;
+try{unlocked=Math.min(4,+localStorage.getItem('santa-level')||0)}catch{}
+function resize(){const d=devicePixelRatio||1;cv.width=innerWidth*d;cv.height=innerHeight*d;scale=innerHeight/H;W=innerWidth/scale;g.setTransform(d*scale,0,0,d*scale,0,0)}
+addEventListener('resize',resize);resize();
+const rand=(a,b)=>a+Math.random()*(b-a);
+const flakes=Array.from({length:110},()=>({x:Math.random(),y:Math.random(),r:rand(1,2.8)}));
+const sx=()=>Math.max(100,W*.25);
+function newLevel(i){return{level:i,y:200,gifts:LEVELS[i].gifts,done:0,lives:3,t:0,safe:0,cool:0,wind:0,houses:[],drops:[],birds:[],clouds:[],packs:[],texts:[],nextHouse:0,bird:2,cloud:3,pack:7}}
+function panel(title,msg,btn,alt){$('title').textContent=title;$('msg').innerHTML=msg;$('main').textContent=btn;$('alt').hidden=!alt;$('panel').hidden=false}
+function intro(i){const L=LEVELS[i];S=newLevel(i);mode='intro';panel(`第 ${i+1} 關　${L.name}`,`送出 <b>${L.goal}</b> 份禮物（你有 ${L.gifts} 份）<br>${L.tip}`,'出發！')}
+function menu(){mode='menu';S=newLevel(unlocked);panel('🎅 聖誕老人送禮物',`駕駛雪橇，把禮物投進煙囪，闖過 5 關！<br>↑↓／W S 或上下拖曳：飛行<br>空白鍵或紅色按鈕：投禮物`,unlocked?`從第 ${unlocked+1} 關繼續`:'開始遊戲',unlocked>0)}
+function go(){mode='play';keys={};dragY=null;$('panel').hidden=true}
+function pause(){if(mode==='play'){mode='pause';keys={};dragY=null;panel('暫停中',`第 ${S.level+1} 關，已送出 ${S.done} 份`,'繼續')}}
+$('main').onclick=()=>{$('main').blur();
+  if(mode==='menu')intro(unlocked);else if(mode==='intro'||mode==='pause')go();
+  else if(mode==='clear')intro(S.level+1);else if(mode==='fail')intro(S.level);else if(mode==='win'){unlocked=0;save();intro(0)}};
+$('alt').onclick=()=>{$('alt').blur();intro(0)};
+$('pause').onclick=()=>{$('pause').blur();pause()};
+function save(){try{localStorage.setItem('santa-level',unlocked)}catch{}}
+function drop(){if(mode!=='play'||S.cool>0||S.gifts<=0)return;S.gifts--;S.cool=.3;S.drops.push({x:sx(),y:S.y+16,vx:0,vy:60,c:['#e5484d','#30a46c','#8e4ec6','#f5a524'][S.gifts%4]})}
+$('drop').addEventListener('pointerdown',e=>{e.preventDefault();drop()});
+addEventListener('keydown',e=>{
+  if(mode!=='play')return;
+  if(e.code==='Escape'||e.code==='KeyP')return pause();
+  if(e.code==='Space'){e.preventDefault();if(!e.repeat)drop()}
+  if(e.code.startsWith('Arrow'))e.preventDefault();
+  keys[e.code]=true;
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',pause);
+cv.addEventListener('pointerdown',e=>{dragY=e.clientY;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(dragY!==null&&mode==='play'){S.y+=(e.clientY-dragY)/scale*1.2;dragY=e.clientY}});
+cv.addEventListener('pointerup',()=>dragY=null);
+cv.addEventListener('pointercancel',()=>dragY=null);
+const say=(text,x,y,c)=>S.texts.push({text,x,y,c,life:1});
+function hurt(){S.lives--;S.safe=1.6;say('哎呀！',sx(),S.y-30,'#ff8a8a')}
+function update(dt){
+  const L=LEVELS[S.level],X=sx(),mv=L.speed*dt;
+  S.t+=dt;S.safe=Math.max(0,S.safe-dt);S.cool=Math.max(0,S.cool-dt);
+  S.wind=L.wind*Math.sin(S.t*.7);
+  const dir=(keys.ArrowDown||keys.KeyS?1:0)-(keys.ArrowUp||keys.KeyW?1:0);
+  S.y=Math.max(70,Math.min(360,S.y+dir*260*dt));
+  if((S.nextHouse-=mv)<=0){const w=rand(100,140);S.houses.push({x:W+w/2+40,w,h:rand(70,150),c:['#b5524a','#4f7cac','#8a6bb1','#3f8f6b','#c98a3d'][Math.random()*5|0],got:false,side:Math.random()<.5?-1:1});S.nextHouse=w+rand(90,190)}
+  for(const h of S.houses)h.x-=mv;
+  for(const d of S.drops){
+    const py=d.y;d.vy+=GRAV*dt;d.vx+=S.wind*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;
+    for(const h of S.houses){
+      const cx=h.x+h.side*h.w*.25,top=GROUND-h.h-62;
+      if(!h.got&&py<=top&&d.y>top&&Math.abs(d.x-cx)<L.chim/2+6){h.got=true;d.dead=true;S.done++;say('送達！',cx,top-12,'#ffe08a')}
+    }
+    if(!d.dead&&d.y>GROUND){d.dead=true;say('沒中…',d.x,GROUND-20,'#cfd8ff')}
+  }
+  if(L.bird&&(S.bird-=dt)<=0){S.bird=L.bird*rand(.7,1.3);S.birds.push({x:W+30,y:rand(80,350),p:rand(0,6)})}
+  if(L.cloud&&(S.cloud-=dt)<=0){S.cloud=L.cloud*rand(.8,1.3);S.clouds.push({x:W+60,y:rand(90,340)})}
+  if((S.pack-=dt)<=0){S.pack=rand(7,10);S.packs.push({x:W+30,y:rand(90,340)})}
+  for(const b of S.birds){b.x-=(L.speed+60)*dt;b.y+=Math.sin(S.t*4+b.p)*40*dt;
+    if(S.safe<=0&&Math.abs(b.x-X)<38&&Math.abs(b.y-S.y)<22){b.dead=true;hurt()}}
+  for(const c of S.clouds){c.x-=(L.speed*.8)*dt;
+    if(S.safe<=0&&Math.abs(c.x-X)<62&&Math.abs(c.y-S.y)<30)hurt()}
+  for(const p of S.packs){p.x-=L.speed*.7*dt;
+    if(Math.abs(p.x-X)<45&&Math.abs(p.y-S.y)<30){p.dead=true;S.gifts+=3;say('+3 禮物',X,S.y-30,'#9ff0b8')}}
+  for(const t of S.texts){t.life-=dt;t.y-=30*dt;t.x-=mv}
+  S.houses=S.houses.filter(h=>h.x>-120);S.drops=S.drops.filter(d=>!d.dead&&d.x>-30&&d.x<W+30);
+  S.birds=S.birds.filter(b=>!b.dead&&b.x>-40);S.clouds=S.clouds.filter(c=>c.x>-80);S.packs=S.packs.filter(p=>!p.dead&&p.x>-30);S.texts=S.texts.filter(t=>t.life>0);
+  if(S.done>=L.goal){
+    if(S.level===LEVELS.length-1){mode='win';unlocked=0;save();panel('🎄 聖誕快樂！',`五關全部完成！<br>每個孩子都收到禮物了。`,'再玩一次')}
+    else{mode='clear';unlocked=Math.max(unlocked,S.level+1);save();panel('過關！⭐'.padEnd(3)+'⭐'.repeat(S.lives-1),`${L.name}的禮物都送到了<br>剩下 ${S.gifts} 份禮物、${S.lives} 條命`,'下一關')}
+  }else if(S.lives<=0){mode='fail';panel('雪橇故障了',`送出 ${S.done}／${L.goal} 份，再試一次！`,'重新挑戰')}
+  else if(S.gifts<=0&&!S.drops.length){mode='fail';panel('禮物用完了',`送出 ${S.done}／${L.goal} 份，撿天上的禮物包可以補充。`,'重新挑戰')}
+}
+function circle(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function rect(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h)}
+function line(a,c,w){g.strokeStyle=c;g.lineWidth=w;g.lineCap='round';g.beginPath();a.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.stroke()}
+function box(x,y,s,c){rect(x-s/2,y-s/2,s,s,c);rect(x-2,y-s/2,4,s,'#fff');rect(x-s/2,y-2,s,4,'#fff')}
+function deer(x,y,t,red){
+  const k=Math.sin(t*9)*5;
+  for(const [o,d] of [[-9,1],[-5,-1],[7,1],[11,-1]])line([[x+o,y+4],[x+o+k*d,y+18]],'#6b4226',3);
+  g.fillStyle='#9a6235';g.beginPath();g.ellipse(x,y,16,9,0,0,7);g.fill();
+  line([[x+11,y-3],[x+18,y-13]],'#9a6235',7);circle(x+20,y-15,6,'#9a6235');
+  line([[x+18,y-20],[x+15,y-29],[x+11,y-30]],'#d9b98a',2);line([[x+16,y-26],[x+20,y-31]],'#d9b98a',2);
+  circle(x+21,y-17,1.5,'#111');circle(x+26,y-14,red?3.5:2,red?'#ff3b30':'#333');
+}
+function sleigh(x,y,t){
+  line([[x+18,y+2],[x+38,y-2],[x+66,y-6]],'#e8c873',1.5);
+  deer(x+38,y,t+1,false);deer(x+68,y-6,t,true);
+  line([[x-34,y+22],[x+16,y+22],[x+24,y+14]],'#ffd86b',3);
+  g.fillStyle='#b3202a';g.beginPath();g.moveTo(x-34,y-4);g.quadraticCurveTo(x-30,y+22,x,y+18);g.lineTo(x+18,y+16);g.lineTo(x+20,y);g.lineTo(x-8,y+6);g.closePath();g.fill();
+  circle(x-24,y-8,11,'#7a4b2a');box(x-26,y-18,11,'#30a46c');
+  circle(x-2,y-3,11,'#e5383b');circle(x,y-16,8,'#f3c6a5');circle(x+2,y-10,7,'#fff');
+  g.fillStyle='#e5383b';g.beginPath();g.moveTo(x-8,y-21);g.lineTo(x+8,y-21);g.lineTo(x-11,y-34);g.fill();
+  rect(x-9,y-23,19,5,'#fff');circle(x-11,y-34,4,'#fff');circle(x+4,y-17,1.5,'#222');
+}
+function draw(t){
+  const L=LEVELS[S.level],X=sx();
+  const sky=g.createLinearGradient(0,0,0,H);sky.addColorStop(0,['#0d1b3e','#10243a','#232b45','#0e2e4a','#1a1240'][S.level]);sky.addColorStop(1,'#48639c');
+  rect(0,0,W,H,sky);
+  circle(W-70,120,32,'#fff4c2');circle(W-56,112,28,'#ffffff18');
+  for(let i=-1;i<W/220+1;i++){const x=i*220-(S.t*20)%220;g.fillStyle='#8ea6d633';g.beginPath();g.moveTo(x-40,GROUND);g.lineTo(x+110,370);g.lineTo(x+260,GROUND);g.fill()}
+  rect(0,GROUND,W,H-GROUND,'#eef5ff');
+  for(const h of S.houses){
+    const l=h.x-h.w/2,y=GROUND-h.h,cx=h.x+h.side*h.w*.25;
+    rect(cx-L.chim/2,y-62,L.chim,58,'#8c3f35');rect(cx-L.chim/2-4,y-66,L.chim+8,9,'#fff');
+    rect(l,y,h.w,h.h,h.c);
+    g.fillStyle='#e9f1ff';g.beginPath();g.moveTo(l-12,y+2);g.lineTo(h.x,y-40);g.lineTo(l+h.w+12,y+2);g.fill();
+    for(const wx of [l+14,l+h.w-40]){rect(wx,y+16,26,24,h.got?'#ffe08a':'#2b3558');rect(wx+12,y+16,2,24,'#fff')}
+    rect(h.x-11,GROUND-34,22,34,'#4a2e22');
+    if(h.got){box(cx,y-72,14,'#30a46c')}
+    else{g.fillStyle='#ffe08a';g.beginPath();const a=y-84+Math.sin(t/200)*4;g.moveTo(cx-9,a);g.lineTo(cx+9,a);g.lineTo(cx,a+12);g.fill()}
+  }
+  for(const c of S.clouds){for(const [dx,dy,r] of [[-30,4,22],[0,-6,30],[30,4,22]])circle(c.x+dx,c.y+dy,r,'#67728f');for(const dx of [-26,0,26])circle(c.x+dx,c.y+34+(t/12+dx*3)%18,2.5,'#fff')}
+  for(const b of S.birds){const f=Math.sin(t/70+b.p)*11;line([[b.x-16,b.y-f],[b.x,b.y],[b.x+16,b.y-f]],'#111827',5);circle(b.x-3,b.y+1,6,'#111827');line([[b.x-9,b.y+1],[b.x-15,b.y+3]],'#f5a524',3)}
+  for(const p of S.packs){circle(p.x,p.y-22,14,'#9ff0b8');line([[p.x-11,p.y-16],[p.x,p.y-6],[p.x+11,p.y-16]],'#fff',1);box(p.x,p.y,18,'#30a46c')}
+  if(S.level<4&&S.gifts>0&&(mode==='play'||mode==='pause')){
+    let x=X,y=S.y+16,vx=0,vy=60;
+    for(let i=1;i<=60&&y<GROUND-90;i++){vy+=GRAV/50;vx+=S.wind/50;x+=vx/50;y+=vy/50;if(i%3===0)circle(x,y,2,S.level<2?'#ffffffaa':'#ffffff55')}
+  }
+  for(const d of S.drops)box(d.x,d.y,17,d.c);
+  if(S.safe<=0||Math.floor(t/100)%2)sleigh(X,S.y+Math.sin(t/300)*3,t/1000);
+  for(const f of flakes)circle(((f.x*W-S.t*f.r*15)%W+W)%W,(f.y*H+t*f.r*.015)%H,f.r,'#ffffffb0');
+  g.textAlign='center';g.font='bold 18px system-ui';
+  for(const p of S.texts){g.fillStyle=p.c;g.fillText(p.text,p.x,p.y)}
+}
+function hud(){const L=LEVELS[S.level];
+  $('left').textContent=`第${S.level+1}關　🏠 ${S.done}/${L.goal}　🎁 ${S.gifts}`;
+  $('right').textContent=`${L.wind&&mode==='play'?`風 ${S.wind>0?'→':'←'}${Math.round(Math.abs(S.wind)/10)}　`:''}${'❤️'.repeat(Math.max(0,S.lives))}`;
+}
+let prev=0;
+function loop(t){const dt=Math.max(0,Math.min(.05,(t-prev)/1000));prev=t;if(mode==='play')update(dt);draw(t);hud();requestAnimationFrame(loop)}
+function boot(data){
+  if(data&&data.S){S=data.S;mode='pause';panel('暫停中',`第 ${S.level+1} 關，已送出 ${S.done} 份`,'繼續')}else menu();
+  requestAnimationFrame(loop);
+}
+window.claude?.hot?.snapshot?.(()=>mode==='play'||mode==='pause'?{S}:{});
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data);
+</script>
+</body>
+</html>
